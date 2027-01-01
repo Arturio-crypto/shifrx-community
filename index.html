@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>SHIFR X · Community Edition</title>
+<style>
+*{box-sizing:border-box}body{background:#091423;color:#eef6ff;font:16px/1.5 system-ui;margin:auto;max-width:1060px;padding:4vw}header,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid #344962;padding-bottom:15px}strong{letter-spacing:3px}em,b{color:#56e6c1;font-style:normal}small,p{color:#aac0d7}h1{font-size:clamp(25px,4vw,40px);margin-bottom:4px}h2{font-size:19px;margin:24px 0 10px}button,select,.file{font:inherit;background:#182c44;border:1px solid #40607e;border-radius:8px;color:inherit;padding:9px;max-width:100%;cursor:pointer}.file{color:#081c26;background:#56e6c1;font-weight:600}section{border:1px solid #29415b;background:#101f33;border-radius:14px;padding:16px;margin:16px 0;overflow:auto}td,th{padding:10px;text-align:left;border-bottom:1px solid #29415b;overflow-wrap:anywhere;min-width:105px}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th{color:#9cb7d4;font-weight:500}svg{width:100%;min-width:480px}#error{color:#ff997a}label{max-width:100%}select{display:block;max-width:min(100%,360px)}#common{overflow-wrap:anywhere}
+@media print{body,section{background:white;color:black;padding:0;overflow:visible}p,b,small,em,th{color:#28445c}.actions{display:none}svg{background:white;min-width:0}svg text{fill:black}svg rect{fill:white}td,th{min-width:0;font-size:11px}tr{break-inside:avoid}select{appearance:none;color:black;background:white}}
+</style>
+<header><strong>SHIFR <em>X</em></strong><small>COMMUNITY EDITION　/　0.1.0</small></header>
+<h1>Прямые связи адреса</h1>
+<p>Локальный анализ выписки · Bitcoin / TRON / Ethereum</p>
+<div class="row actions"><label class="file" tabindex="0" onkeydown="if(event.key==='Enter')this.click()">Открыть JSON<input type="file" hidden id="upload" accept=".json"></label><button onclick="show(sample,true)">Пример</button><button onclick="print()">Печать / PDF</button></div>
+<p role="alert" id="error"></p>
+<main id="result"><b id="source"></b>
+<section class="row"><label>Сеть и актив<select id="asset"></select></label><label>Адрес A<select id="first"></select></label><label>Сравнить с B<select id="second"></select></label></section>
+<h2>Движение по адресу A</h2><section id="summary"></section>
+<h2>Общие контрагенты A и B</h2><div id="common"></div>
+<h2>Прямые связи A</h2><section id="graph"></section>
+<h2>Операции A</h2><section id="ledger"></section>
+<p>Учитываются только строки файла. Разница поступлений и списаний не показывает текущий баланс. Общий адрес не доказывает общего владельца. Для Bitcoin допустимы только переводы с однозначным отправителем. Сдача и комиссии автоматически не определяются.</p></main>
+<script id="core">
+function validate(rows){
+ if(!Array.isArray(rows)||!rows.length||rows.length>3000)throw Error('Нужен массив из 1–3000 записей')
+ const seen=new Set()
+ return rows.map((r,i)=>{
+ const fail=()=>{throw Error('Проверьте запись № '+(i+1))}
+ if(!r||!['BTC','TRON','ETH'].includes(r.chain)) fail()
+ for(const k of ['id','asset','from','to','amount'])if(typeof r[k]!=='string'||!/^[a-zA-Z0-9._:-]{1,128}$/.test(r[k]))fail()
+ if(!/^(0|[1-9]\d{0,39})(\.\d{1,18})?$/.test(r.amount)||!/[1-9]/.test(r.amount))fail()
+ const key=r.chain+'/'+r.id
+ if(seen.has(key))throw Error('Повтор идентификатора в записи № '+(i+1))
+ seen.add(key)
+ const norm=a=>r.chain==='ETH'?a.toLowerCase():a
+ return {id:r.id,asset:r.chain+'/'+r.asset,from:norm(r.from),to:norm(r.to),amount:r.amount}
+ })
+}
+function units(s){const [a,b='']=s.split('.');return BigInt(a+b.padEnd(18,'0'))}
+function decimal(n){const s=(n<0n?-n:n).toString().padStart(19,'0');return (n<0n?'-':'')+(s.slice(0,-18)+'.'+s.slice(-18)).replace(/0+$/,'').replace(/\.$/,'')}
+function analyze(rows,a,b){
+ const peers=x=>new Set(rows.filter(r=>r.from!==r.to&&(r.from===x||r.to===x)).map(r=>r.from===x?r.to:r.from))
+ const other=peers(b), links=[...peers(a)]
+ const related=rows.filter(r=>r.from===a||r.to===a)
+ const sum=k=>related.reduce((n,r)=>n+(r[k]===a&&r.from!==r.to?units(r.amount):0n),0n)
+ const inc=sum('to'),out=sum('from')
+ return {related,links,common:a===b?[]:links.filter(x=>other.has(x)),totals:[inc,out,inc-out].map(decimal)}
+}
+</script>
+<script>
+const el=id=>document.getElementById(id)
+const sample=[['TRON','USDT','Wallet-A','Market-1','25.75'],['TRON','USDT','Wallet-B','Market-1','7'],['TRON','USDT','Source-2','Wallet-A','110'],['TRON','USDT','Wallet-A','Shop-3','1.25'],['ETH','ETH','Wallet-A','Wallet-B','0.001'],['BTC','BTC','Wallet-A','Wallet-C','0.004']].map(([chain,asset,from,to,amount],i)=>({chain,asset,from,to,amount,id:'demo-'+i}))
+let data=[],group=[]
+function options(id,values){el(id).replaceChildren(...[...new Set(values)].map(v=>new Option(v,v)))}
+function show(rows,demo){
+ data=validate(rows);el('result').hidden=false;el('error').textContent=''
+ el('source').textContent=(demo?'ДЕМО · Вымышленные данные':'Локальный файл')+' · Записей '+rows.length
+ options('asset',data.map(r=>r.asset));choose()
+}
+function choose(){
+ group=data.filter(r=>r.asset===el('asset').value)
+ options('first',group.flatMap(r=>[r.from,r.to]));compare()
+}
+function compare(){
+ const a=el('first').value
+ options('second',[...group.map(r=>r.from),...group.map(r=>r.to)].filter(v=>v!==a));render()
+}
+function table(id,head,rows){
+ const t=document.createElement('table')
+ for(const [i,row] of [head,...rows].entries()){
+ const tr=t.insertRow()
+ for(const v of row){const cell=document.createElement(i?'td':'th');cell.textContent=v;tr.append(cell)}
+ }el(id).replaceChildren(t)
+}
+function render(){
+ const a=el('first').value,b=el('second').value
+ const {totals,related,common,links}=analyze(group,a,b)
+ table('summary',['Поступило','Отправлено','Разница'],[totals])
+ el('common').textContent=!b?'Нет второго адреса':common.join(' · ')||'Совпадений в этой выборке нет'
+ table('ledger',['ID','Откуда','Куда','Сумма'],related.map(r=>[r.id,r.from,r.to,r.amount]))
+ const graph=el('graph'),svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
+ graph.replaceChildren()
+ if(!links.length){graph.textContent='Только переводы себе. В суммы они не входят.';return}
+ const subset=links.slice(0,12),h=subset.length*58
+ svg.setAttribute('viewBox','0 0 650 '+h)
+ function draw(tag,attrs,txt=''){const e=document.createElementNS(svg.namespaceURI,tag);for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);e.textContent=txt;svg.append(e);return e}
+ function node(x,y,name,color){
+ draw('rect',{x,y:y-21,width:225,height:42,rx:9,stroke:color,fill:'#142942'})
+ const t=draw('text',{x:x+112,y:y+5,'text-anchor':'middle',fill:color,'font-size':14},name.length>23?name.slice(0,11)+'…'+name.slice(-9):name)
+ const title=document.createElementNS(svg.namespaceURI,'title');title.textContent=name;t.append(title)
+ }
+ subset.forEach((v,i)=>{
+ const y=i*58+29,c=common.includes(v)?'#56e6c1':'#bad7ff'
+ const out=related.some(r=>r.to===v),inc=related.some(r=>r.from===v)
+ draw('path',{d:'M225 '+h/2+' L350 '+y+' H387',stroke:c,fill:'none'})
+ draw('text',{x:390,y:y+6,fill:c,'font-size':21},out&&inc?'↔':out?'→':'←')
+ node(424,y,v,c)
+ })
+ node(1,h/2,a,'#56e6c1');graph.append(svg)
+ const note=document.createElement('small');note.textContent='Показано '+subset.length+' из '+links.length+' · Зелёным справа выделены общие контрагенты. Полные адреса в таблице.';graph.append(note)
+}
+el('upload').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return
+ e.target.value=''
+ try{if(f.size>2000000)throw Error('Размер файла превышает 2 МБ');show(JSON.parse(await f.text()),false)}
+ catch(err){el('result').hidden=true;el('error').textContent=err instanceof SyntaxError?'Ошибка формата JSON':err.message}
+}
+el('asset').onchange=choose;el('first').onchange=compare;el('second').onchange=render;show(sample,true)
+</script></html>
